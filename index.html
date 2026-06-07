@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>내가 그린 악보(powered by GEMINI)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <style>
+        :root {
+            --bg-color: #1e1e24; --panel-bg: #2b2b36;
+            --text-color: #e0e0e0; --playhead: #ff5277;
+        }
+
+        body {
+            margin: 0; padding: 20px;
+            background-color: var(--bg-color); color: var(--text-color);
+            font-family: 'Pretendard', -apple-system, sans-serif;
+            display: flex; flex-direction: column; align-items: center;
+            height: 100vh; box-sizing: border-box; overflow: hidden;
+            user-select: none;
+        }
+
+        .controls {
+            display: flex; flex-wrap: wrap; gap: 15px; align-items: center;
+            background: var(--panel-bg); padding: 15px 25px; border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            width: 100%; max-width: 1200px; flex-shrink: 0; margin-bottom: 20px;
+        }
+
+        .btn {
+            padding: 8px 16px; border: none; border-radius: 8px;
+            font-size: 13px; font-weight: bold; cursor: pointer;
+            transition: transform 0.1s, opacity 0.2s, background 0.2s; 
+            background: #4a4a5a; color: white;
+        }
+        .btn:hover:not(:disabled) { opacity: 0.8; }
+        .btn:active:not(:disabled) { transform: scale(0.96); }
+        .btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+        .btn-play { background: #ff5277; font-size: 15px; padding: 10px 20px; }
+        .btn-play.active { background: #ff2b56; box-shadow: 0 0 15px rgba(255, 82, 119, 0.5); }
+        .btn-view { background: #4a90e2; }
+        .btn-view.drum-mode { background: #f39c12; }
+        
+        .btn-undo { background: #9b59b6; margin-left: auto; }
+        .btn-clear { background: #e74c3c; }
+        .btn-help { background: #34495e; }
+        .btn-download { background: #27ae60; }
+
+        .btn-mode.active-mode { 
+            background: #2ecc71; 
+            box-shadow: 0 0 10px rgba(46, 204, 113, 0.5); 
+        }
+
+        select, input[type="range"] {
+            background: #1e1e24; color: white; border: 1px solid #4a4a5a;
+            padding: 8px; border-radius: 6px; outline: none;
+        }
+
+        .tool-divider {
+            width: 2px; height: 30px; background: #4a4a5a; margin: 0 5px;
+        }
+
+        .canvas-container {
+            width: 100%; max-width: 1200px; flex-grow: 1; 
+            overflow: auto; 
+            background: var(--panel-bg); border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5); 
+            position: relative;
+        }
+        
+        canvas { display: block; cursor: crosshair; }
+        
+        #overlay-msg {
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.8); padding: 20px 40px; border-radius: 10px;
+            font-size: 18px; font-weight: bold; color: white; display: none; z-index: 100;
+            text-align: center;
+        }
+
+        /* 도움말 모달 스타일 */
+        #help-modal {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: rgba(0,0,0,0.7); display: none; z-index: 200;
+            justify-content: center; align-items: center;
+        }
+        .help-content {
+            background: var(--panel-bg); padding: 30px; border-radius: 12px;
+            max-width: 500px; width: 100%; box-shadow: 0 10px 40px rgba(0,0,0,0.8);
+            line-height: 1.6; position: relative;
+        }
+        .help-content h2 { margin-top: 0; color: #ff5277; }
+        .help-content ul { padding-left: 20px; }
+        .close-help {
+            position: absolute; top: 15px; right: 20px; background: none;
+            border: none; color: white; font-size: 20px; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="overlay-msg">🎵 오디오 엔진 활성화 중...</div>
+
+    <div id="help-modal">
+        <div class="help-content">
+            <button class="close-help" onclick="toggleHelp()">✖</button>
+            <h2>🎹 스튜디오 사용 가이드</h2>
+            <ul>
+                <li><strong>✏️ 그리기:</strong> 빈 칸을 클릭하면 음표가 생성됩니다. 누른 채로 오른쪽으로 드래그하면 <b>음의 길이를 조절</b>할 수 있습니다. 이미 있는 음표를 클릭하면 지워집니다.</li>
+                <li><strong>🔊 강약 조절:</strong> 음표를 클릭하면 선택됩니다. 이후 그 음표를 누른 채 <b>위/아래로 드래그</b>하여 소리 크기를 조절하세요.</li>
+                <li><strong>🟦 영역 선택 & 복사:</strong> 원하는 범위를 드래그하여 선택한 후 [복사] 버튼을 누르고, [붙여넣기] 모드에서 원하는 위치를 클릭하세요.</li>
+                <li><strong>🥁 멜로디/드럼 뷰:</strong> 버튼을 눌러 악기 모드와 드럼 모드를 전환할 수 있습니다.</li>
+                <li><strong>💾 다운로드:</strong> 현재 만들어진 곡을 오디오 파일로 녹음하여 내 컴퓨터에 저장합니다.</li>
+                <li><strong>🔽타임라인:</strong> 악보 위쪽에 있는 타임라인을 클릭해 곡의 시작 위치[녹색 화살표]를 조절할 수 있습니다.</li>
+            </ul>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button id="playBtn" class="btn btn-play" onclick="togglePlay()">▶ 재생</button>
+        <button id="viewBtn" class="btn btn-view" onclick="toggleView()">🎹 멜로디 뷰</button>
+        
+        <div style="display: flex; align-items: center; gap: 10px;" id="instSelector">
+            <select id="instrument" onchange="changeInstrument()">
+                <option value="0">🎹 리얼 피아노</option>
+                <option value="1">🔌 모던 신스</option>
+                <option value="2">🎸 어쿠스틱 플럭</option>
+                <option value="3">☁️ 패드</option>
+            </select>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 5px;">
+            <label style="font-size: 13px; color:#aaa;">🔊 볼륨</label>
+            <input type="range" id="instVol" min="-30" max="5" value="-5" oninput="changeInstVolume(this.value)" style="width: 70px;">
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 5px;">
+            <label style="font-size: 13px; color:#aaa;">BPM: <span id="bpmVal">120</span></label>
+            <input type="range" id="bpm" min="60" max="200" value="120" oninput="changeBpm(this.value)" style="width: 70px;">
+        </div>
+
+        <div class="tool-divider"></div>
+
+        <button id="btnDraw" class="btn btn-mode active-mode" onclick="setMode('draw')">✏️ 그리기</button>
+        <button id="btnVelocity" class="btn btn-mode" onclick="setMode('velocity')">🔊 강약 조절</button>
+        <button id="btnSelect" class="btn btn-mode" onclick="setMode('select')">🟦 영역 선택</button>
+        
+        <div class="tool-divider"></div>
+
+        <button id="btnCopy" class="btn" onclick="copySelection()">📄 복사</button>
+        <button id="btnPaste" class="btn btn-mode" onclick="setMode('paste')" disabled>📋 붙여넣기</button>
+        <button id="btnUndo" class="btn btn-undo" onclick="undo()" disabled>↩️ 되돌리기</button>
+        <button class="btn btn-clear" onclick="clearAll()">초기화</button>
+        
+        <div class="tool-divider"></div>
+
+        <button class="btn btn-help" onclick="toggleHelp()">❓ 도움말</button>
+        <button class="btn btn-download" onclick="downloadAudio()">💾 다운로드</button>
+    </div>
+
+    <div class="canvas-container" id="scrollContainer">
+        <canvas id="musicCanvas"></canvas>
+    </div>
+
+<script>
+    // --- 1. 오디오 엔진 & 레코더 ---
+    const masterReverb = new Tone.Reverb({ decay: 2.5, preDelay: 0.01, wet: 0.3 }).toDestination();
+    Tone.Destination.volume.value = -3;
+    
+    const recorder = new Tone.Recorder();
+    masterReverb.connect(recorder);
+
+    // 멜로디 악기
+    const pianoSampler = new Tone.Sampler({
+        urls: { "A0": "A0.mp3", "C1": "C1.mp3", "D#1": "Ds1.mp3", "F#1": "Fs1.mp3", "A1": "A1.mp3", "C2": "C2.mp3", "D#2": "Ds2.mp3", "F#2": "Fs2.mp3", "A2": "A2.mp3", "C3": "C3.mp3", "D#3": "Ds3.mp3", "F#3": "Fs3.mp3", "A3": "A3.mp3", "C4": "C4.mp3", "D#4": "Ds4.mp3", "F#4": "Fs4.mp3", "A4": "A4.mp3", "C5": "C5.mp3", "D#5": "Ds5.mp3", "F#5": "Fs5.mp3", "A5": "A5.mp3", "C6": "C6.mp3", "D#6": "Ds6.mp3", "F#6": "Fs6.mp3", "A6": "A6.mp3", "C7": "C7.mp3", "D#7": "Ds7.mp3", "F#7": "Fs7.mp3", "A7": "A7.mp3", "C8": "C8.mp3" },
+        release: 1, baseUrl: "https://tonejs.github.io/audio/salamander/"
+    }).connect(masterReverb);
+
+    const leadSynth = new Tone.PolySynth(Tone.FMSynth, { harmonicity: 1.5, modulationIndex: 3, oscillator: { type: "square" }, envelope: { attack: 0.01, decay: 0.2, sustain: 0.2, release: 0.5 } }).connect(masterReverb);
+    const pluckSynth = new Tone.PolySynth(Tone.AMSynth, { harmonicity: 2, oscillator: { type: "triangle" }, envelope: { attack: 0.005, decay: 0.3, sustain: 0, release: 0.1 } }).connect(masterReverb); 
+    const padSynth = new Tone.PolySynth(Tone.Synth, { oscillator: { type: "sine" }, envelope: { attack: 0.8, decay: 1, sustain: 1, release: 3 } }).connect(masterReverb); 
+    
+    pianoSampler.volume.value = 0; leadSynth.volume.value = -8; pluckSynth.volume.value = -2; padSynth.volume.value = -5;
+    const melodySynths = [pianoSampler, leadSynth, pluckSynth, padSynth];
+
+    // 드럼 악기 (버그 수정: 확실하게 소리가 나는 고음역대 노이즈 필터 조합으로 변경)
+    const kick = new Tone.MembraneSynth({ pitchDecay: 0.05, octaves: 4 }).connect(masterReverb);
+    const snare = new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.001, decay: 0.2 } }).connect(masterReverb);
+    
+    const hihatFilter = new Tone.Filter(6000, "highpass").connect(masterReverb);
+    const hihat = new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.001, decay: 0.05 } }).connect(hihatFilter);
+    
+    const crashFilter = new Tone.Filter(3000, "highpass").connect(masterReverb);
+    const crash = new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.005, decay: 1.5 } }).connect(crashFilter);
+
+    kick.volume.value = 2; snare.volume.value = -2; hihat.volume.value = -5; crash.volume.value = -2;
+
+    // --- 2. 데이터 구조 및 상태 ---
+    const PITCHES = [];
+    const notes = ["B", "A#", "A", "G#", "G", "F#", "F", "E", "D#", "D", "C#", "C"];
+    for (let oct = 6; oct >= 2; oct--) { for (let n of notes) PITCHES.push(n + oct); }
+    const DRUMS = ["Kick", "Snare", "Hi-Hat", "Crash"];
+    const INST_COLORS = ["74, 144, 226", "46, 204, 113", "230, 126, 34", "155, 89, 182"];
+    const DRUM_COLORS = ["231, 76, 60", "241, 196, 15", "26, 188, 156", "149, 165, 166"]; 
+
+    let isDrumView = false;
+    let currentInst = 0;
+    const totalSteps = 256; 
+    let bpm = 120;
+    
+    let noteGrid = {}; 
+    let currentPlayStep = -1;
+    let startStep = 0; 
+    const timelineHeight = 35; 
+
+    let editMode = 'draw'; 
+    let isDragging = false;
+    
+    let currentEditNote = null; 
+    let editNoteStartStep = 0;
+    
+    let selectedVelocityNote = null; 
+    let isDraggingVelocity = false;
+    let lastMouseY = 0;
+
+    let selStart = null; let selEnd = null;
+    let clipboard = [];
+    let historyStack = [];
+
+    const overlayMsg = document.getElementById('overlay-msg');
+
+    function saveHistory() {
+        historyStack.push(JSON.parse(JSON.stringify(noteGrid)));
+        if (historyStack.length > 50) historyStack.shift();
+        document.getElementById('btnUndo').disabled = false;
+    }
+
+    function undo() {
+        if (historyStack.length > 0) {
+            noteGrid = historyStack.pop();
+            draw();
+            if (historyStack.length === 0) document.getElementById('btnUndo').disabled = true;
+        }
+    }
+
+    function findNoteAt(step, row) {
+        for (let key in noteGrid) {
+            const [nStep, nRow, isD, inst] = key.split('-');
+            const ns = parseInt(nStep); const nr = parseInt(nRow);
+            const noteInfo = noteGrid[key];
+            if (isD === isDrumView.toString() && nr === row && step >= ns && step < ns + noteInfo.dur) {
+                return key;
+            }
+        }
+        return null;
+    }
+
+    // --- 3. 캔버스 렌더링 ---
+    const canvas = document.getElementById('musicCanvas');
+    const ctx = canvas.getContext('2d');
+    const scrollContainer = document.getElementById('scrollContainer');
+    const cellW = 45;
+    let cellH = 25; 
+
+    function resizeCanvas() {
+        const rows = isDrumView ? DRUMS.length : PITCHES.length;
+        cellH = isDrumView ? 80 : 25; 
+        canvas.width = totalSteps * cellW;
+        canvas.height = (rows * cellH) + timelineHeight; 
+        
+        if (!isDrumView) {
+            const middleRowIndex = PITCHES.indexOf("C4");
+            scrollContainer.scrollTop = (middleRowIndex * cellH) + timelineHeight - (scrollContainer.clientHeight / 2);
+        }
+        draw();
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const rows = isDrumView ? DRUMS.length : PITCHES.length;
+
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < totalSteps; c++) {
+                const x = c * cellW;
+                const y = (r * cellH) + timelineHeight; 
+                ctx.strokeStyle = c % 8 === 0 ? "#6c6c86" : "#3f3f4e";
+                ctx.lineWidth = c % 8 === 0 ? 2 : 1;
+                ctx.strokeRect(x, y, cellW, cellH);
+
+                if (!isDrumView && PITCHES[r].includes("C") && !PITCHES[r].includes("#")) {
+                    ctx.fillStyle = "rgba(255, 255, 255, 0.03)";
+                    ctx.fillRect(x, y, cellW, cellH);
+                }
+                if (c % 16 === 0) {
+                    ctx.fillStyle = "#888"; ctx.font = "11px sans-serif";
+                    ctx.fillText(isDrumView ? DRUMS[r] : PITCHES[r], x + 5, y + (cellH / 2) + 4);
+                }
+            }
+        }
+
+        for (let key in noteGrid) {
+            const [step, row, noteIsDrum, inst] = key.split('-');
+            if (isDrumView.toString() === noteIsDrum) {
+                const x = parseInt(step) * cellW;
+                const y = (parseInt(row) * cellH) + timelineHeight;
+                const noteInfo = noteGrid[key];
+                
+                const rgb = isDrumView ? DRUM_COLORS[row] : INST_COLORS[inst];
+                ctx.fillStyle = `rgba(${rgb}, ${Math.max(0.2, noteInfo.vel)})`; 
+                
+                ctx.beginPath();
+                ctx.roundRect(x + 1, y + 1, (cellW * noteInfo.dur) - 2, cellH - 2, 4);
+                ctx.fill();
+
+                if (editMode === 'velocity' && selectedVelocityNote === key) {
+                    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+                    ctx.strokeRect(x + 1, y + 1, (cellW * noteInfo.dur) - 2, cellH - 2);
+                }
+            }
+        }
+
+        ctx.fillStyle = '#1e1e24'; ctx.fillRect(0, 0, canvas.width, timelineHeight);
+        ctx.fillStyle = '#4a4a5a'; ctx.fillRect(0, timelineHeight - 2, canvas.width, 2);
+
+        for (let c = 0; c < totalSteps; c++) {
+            const x = c * cellW;
+            if (c % 8 === 0) { 
+                ctx.fillStyle = '#aaa'; ctx.font = 'bold 12px sans-serif';
+                ctx.fillText((c / 8) + 1 + "m", x + 5, 20); 
+                ctx.fillStyle = '#6c6c86'; ctx.fillRect(x, 0, 2, timelineHeight);
+            } else if (c % 2 === 0) { 
+                ctx.fillStyle = '#4a4a5a'; ctx.fillRect(x, timelineHeight - 10, 1, 10);
+            }
+        }
+
+        const startX = startStep * cellW;
+        ctx.fillStyle = '#2ecc71'; 
+        ctx.beginPath();
+        ctx.moveTo(startX, 0); ctx.lineTo(startX + cellW, 0); ctx.lineTo(startX + (cellW / 2), timelineHeight - 4);
+        ctx.fill();
+
+        if (editMode === 'select' && selStart && selEnd) {
+            const minX = Math.min(selStart.step, selEnd.step) * cellW;
+            const minY = (Math.min(selStart.row, selEnd.row) * cellH) + timelineHeight;
+            const width = (Math.abs(selEnd.step - selStart.step) + 1) * cellW;
+            const height = (Math.abs(selEnd.row - selStart.row) + 1) * cellH;
+            ctx.fillStyle = "rgba(74, 144, 226, 0.2)"; ctx.fillRect(minX, minY, width, height);
+            ctx.strokeStyle = "#4a90e2"; ctx.lineWidth = 2; ctx.setLineDash([5, 5]);
+            ctx.strokeRect(minX, minY, width, height); ctx.setLineDash([]); 
+        }
+
+        if (currentPlayStep >= 0) {
+            const playX = currentPlayStep * cellW;
+            ctx.fillStyle = "rgba(255, 82, 119, 0.2)";
+            ctx.fillRect(playX, timelineHeight, cellW, canvas.height - timelineHeight);
+            ctx.fillStyle = "#ff5277"; 
+            ctx.fillRect(playX, timelineHeight, 2, canvas.height - timelineHeight);
+            ctx.beginPath();
+            ctx.moveTo(playX, timelineHeight - 12); ctx.lineTo(playX + 8, timelineHeight); ctx.lineTo(playX - 8, timelineHeight);
+            ctx.fill();
+        }
+    }
+
+    function getStepRow(e) {
+        const rect = canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left; const my = e.clientY - rect.top;
+        if (my < timelineHeight) return { step: Math.floor(mx / cellW), isTimeline: true };
+        return { step: Math.floor(mx / cellW), row: Math.floor((my - timelineHeight) / cellH), isTimeline: false };
+    }
+
+    // --- 4. 인터랙션 ---
+    canvas.addEventListener('mousedown', async function(e) {
+        if(Tone.context.state !== "running") {
+            overlayMsg.innerText = "🎵 오디오 엔진 활성화 중...";
+            overlayMsg.style.display = 'block';
+            await Tone.start(); await Tone.loaded(); 
+            overlayMsg.style.display = 'none';
+        }
+        
+        const pos = getStepRow(e);
+        
+        if (pos.isTimeline) {
+            startStep = pos.step; 
+            if (Tone.Transport.state === "started") currentPlayStep = startStep;
+            draw(); return; 
+        }
+
+        const step = pos.step; const row = pos.row;
+        const rows = isDrumView ? DRUMS.length : PITCHES.length;
+        if (step < 0 || step >= totalSteps || row < 0 || row >= rows) return;
+
+        const targetNoteKey = findNoteAt(step, row);
+
+        if (editMode === 'draw') {
+            saveHistory(); 
+            if (targetNoteKey) {
+                delete noteGrid[targetNoteKey]; 
+            } else {
+                const instToSave = isDrumView ? 0 : currentInst;
+                const newKey = `${step}-${row}-${isDrumView}-${instToSave}`;
+                noteGrid[newKey] = { dur: 1, vel: 0.8 }; 
+                
+                currentEditNote = newKey;
+                editNoteStartStep = step;
+
+                if (isDrumView) {
+                    if (row === 0) kick.triggerAttackRelease("C1", "8n", undefined, 0.8);
+                    else if (row === 1) snare.triggerAttackRelease("8n", undefined, 0.8);
+                    else if (row === 2) hihat.triggerAttackRelease("8n", undefined, 0.8);
+                    else if (row === 3) crash.triggerAttackRelease("8n", undefined, 0.8);
+                } else {
+                    melodySynths[currentInst].triggerAttackRelease(PITCHES[row], "8n", undefined, 0.8);
+                }
+            }
+            draw();
+        } 
+        else if (editMode === 'velocity') {
+            if (targetNoteKey) {
+                saveHistory();
+                selectedVelocityNote = targetNoteKey;
+                isDraggingVelocity = true;
+                lastMouseY = e.clientY;
+            } else {
+                selectedVelocityNote = null;
+            }
+            draw();
+        }
+        else if (editMode === 'select') {
+            isDragging = true;
+            selStart = { step, row }; selEnd = { step, row };
+            draw();
+        } 
+        else if (editMode === 'paste') {
+            saveHistory(); 
+            pasteClipboard(step, row);
+        }
+    });
+
+    canvas.addEventListener('mousemove', function(e) {
+        const pos = getStepRow(e);
+        
+        if (editMode === 'draw' && currentEditNote) {
+            const newDur = pos.step - editNoteStartStep + 1;
+            if (newDur >= 1) {
+                noteGrid[currentEditNote].dur = newDur;
+                draw();
+            }
+        }
+        else if (editMode === 'velocity' && isDraggingVelocity && selectedVelocityNote) {
+            const dy = lastMouseY - e.clientY; 
+            const note = noteGrid[selectedVelocityNote];
+            note.vel = Math.max(0.1, Math.min(1.0, note.vel + (dy * 0.01)));
+            lastMouseY = e.clientY;
+            draw();
+        }
+        else if (editMode === 'select' && isDragging) {
+            if (!pos.isTimeline) { 
+                selEnd = { step: pos.step, row: pos.row };
+                draw();
+            }
+        }
+    });
+
+    window.addEventListener('mouseup', function() { 
+        isDragging = false; 
+        currentEditNote = null;
+        isDraggingVelocity = false; 
+    });
+
+    // --- 5. UI 및 도구 제어 ---
+    function toggleHelp() {
+        const modal = document.getElementById('help-modal');
+        modal.style.display = modal.style.display === 'flex' ? 'none' : 'flex';
+    }
+
+    function setMode(mode) {
+        editMode = mode;
+        document.querySelectorAll('.btn-mode').forEach(btn => btn.classList.remove('active-mode'));
+        
+        if (mode === 'draw') document.getElementById('btnDraw').classList.add('active-mode');
+        else if (mode === 'velocity') document.getElementById('btnVelocity').classList.add('active-mode');
+        else if (mode === 'select') document.getElementById('btnSelect').classList.add('active-mode');
+        else if (mode === 'paste') document.getElementById('btnPaste').classList.add('active-mode');
+
+        if (mode !== 'select') { selStart = null; selEnd = null; }
+        if (mode !== 'velocity') { selectedVelocityNote = null; isDraggingVelocity = false; }
+        
+        if (mode === 'velocity') canvas.style.cursor = 'ns-resize'; 
+        else if (mode === 'select') canvas.style.cursor = 'cell';
+        else if (mode === 'paste') canvas.style.cursor = 'copy';
+        else canvas.style.cursor = 'crosshair';
+        draw();
+    }
+
+    function copySelection() {
+        if (!selStart || !selEnd) { alert("영역 지정 후 다시 시도해주세요."); return; }
+        clipboard = [];
+        const minStep = Math.min(selStart.step, selEnd.step); const maxStep = Math.max(selStart.step, selEnd.step);
+        const minRow = Math.min(selStart.row, selEnd.row); const maxRow = Math.max(selStart.row, selEnd.row);
+
+        for (let key in noteGrid) {
+            const [step, row, isDrum, inst] = key.split('-');
+            const s = parseInt(step); const r = parseInt(row); const d = isDrum === "true";
+            if (d === isDrumView && s >= minStep && s <= maxStep && r >= minRow && r <= maxRow) {
+                clipboard.push({ 
+                    dStep: s - minStep, dRow: r - minRow, isDrum: d, inst: parseInt(inst),
+                    dur: noteGrid[key].dur, vel: noteGrid[key].vel 
+                });
+            }
+        }
+        if (clipboard.length > 0) { document.getElementById('btnPaste').disabled = false; setMode('paste'); } 
+    }
+
+    function pasteClipboard(startStep, startRow) {
+        if (clipboard.length === 0) return;
+        const rows = isDrumView ? DRUMS.length : PITCHES.length;
+        clipboard.forEach(note => {
+            const newStep = startStep + note.dStep; const newRow = startRow + note.dRow;
+            if (note.isDrum === isDrumView && newStep < totalSteps && newRow >= 0 && newRow < rows) {
+                noteGrid[`${newStep}-${newRow}-${note.isDrum}-${note.inst}`] = { dur: note.dur, vel: note.vel };
+            }
+        });
+        draw();
+    }
+
+    function toggleView() {
+        isDrumView = !isDrumView;
+        const btn = document.getElementById('viewBtn');
+        const instSel = document.getElementById('instSelector');
+        const volSlider = document.getElementById('instVol');
+        
+        if (isDrumView) { 
+            btn.innerText = "🥁 드럼 뷰"; btn.classList.add('drum-mode'); 
+            instSel.style.visibility = 'hidden'; 
+            volSlider.value = kick.volume.value; 
+        } else { 
+            btn.innerText = "🎹 멜로디 뷰"; btn.classList.remove('drum-mode'); 
+            instSel.style.visibility = 'visible'; 
+            volSlider.value = melodySynths[currentInst].volume.value;
+        }
+        setMode('draw'); resizeCanvas();
+    }
+
+    function changeInstrument() { 
+        currentInst = parseInt(document.getElementById('instrument').value); 
+        document.getElementById('instVol').value = melodySynths[currentInst].volume.value; 
+    }
+
+    function changeInstVolume(val) {
+        if (isDrumView) {
+            kick.volume.value = val; 
+            snare.volume.value = val; 
+            // 비율을 고려하여 드럼 볼륨 세팅
+            hihat.volume.value = val - 5; 
+            crash.volume.value = val - 2; 
+        } else {
+            melodySynths[currentInst].volume.value = val;
+        }
+    }
+
+    function changeBpm(val) { bpm = val; document.getElementById('bpmVal').innerText = bpm; Tone.Transport.bpm.value = bpm; }
+    function clearAll() { saveHistory(); noteGrid = {}; selStart = null; selEnd = null; draw(); }
+
+    // --- 6. 재생 및 다운로드 ---
+    let loopEvent = null;
+
+    function startMusicLoop() {
+        if (loopEvent) loopEvent.dispose();
+        loopEvent = new Tone.Loop(time => {
+            for (let key in noteGrid) {
+                const [step, row, isDrum, inst] = key.split('-');
+                if (parseInt(step) === currentPlayStep) {
+                    const r = parseInt(row);
+                    const noteInfo = noteGrid[key];
+                    const durationTime = (noteInfo.dur * Tone.Time("8n").toSeconds()); 
+
+                    if (isDrum === "true") {
+                        if (r === 0) kick.triggerAttackRelease("C1", "8n", time, noteInfo.vel);
+                        else if (r === 1) snare.triggerAttackRelease("8n", time, noteInfo.vel);
+                        else if (r === 2) hihat.triggerAttackRelease("8n", time, noteInfo.vel);
+                        else if (r === 3) crash.triggerAttackRelease("8n", time, noteInfo.vel);
+                    } else { 
+                        melodySynths[parseInt(inst)].triggerAttackRelease(PITCHES[r], durationTime, time, noteInfo.vel);
+                    }
+                }
+            }
+
+            Tone.Draw.schedule(() => { 
+                draw(); 
+                const playX = currentPlayStep * cellW;
+                if (playX > scrollContainer.scrollLeft + scrollContainer.clientWidth - 100) {
+                    scrollContainer.scrollLeft = playX - (scrollContainer.clientWidth / 2);
+                } else if (playX < scrollContainer.scrollLeft) {
+                    scrollContainer.scrollLeft = playX;
+                }
+            }, time);
+            
+            currentPlayStep = (currentPlayStep + 1) % totalSteps;
+        }, "8n").start(0);
+    }
+
+    async function togglePlay() {
+        if(Tone.context.state !== "running") { await Tone.start(); await Tone.loaded(); }
+        const btn = document.getElementById('playBtn');
+
+        if (Tone.Transport.state === "started") {
+            Tone.Transport.stop();
+            if (loopEvent) loopEvent.dispose();
+            currentPlayStep = -1;
+            btn.innerText = "▶ 재생"; btn.classList.remove('active');
+            draw();
+        } else {
+            btn.innerText = "■ 정지"; btn.classList.add('active');
+            currentPlayStep = startStep;
+            startMusicLoop();
+            Tone.Transport.start();
+        }
+    }
+
+    async function downloadAudio() {
+        if (Object.keys(noteGrid).length === 0) {
+            alert("저장할 음악이 없습니다. 빈 캔버스에 음악을 먼저 그려주세요!");
+            return;
+        }
+
+        if(Tone.context.state !== "running") { await Tone.start(); await Tone.loaded(); }
+
+        let maxStep = 0;
+        for (let key in noteGrid) {
+            const step = parseInt(key.split('-')[0]);
+            const dur = noteGrid[key].dur;
+            if (step + dur > maxStep) maxStep = step + dur;
+        }
+
+        overlayMsg.innerText = "🔴 실시간 녹음 및 믹싱 중입니다...\n(브라우저를 닫지 마세요)";
+        overlayMsg.style.display = 'block';
+
+        Tone.Transport.stop();
+        currentPlayStep = 0;
+        scrollContainer.scrollLeft = 0; 
+        
+        recorder.start();
+        startMusicLoop();
+        Tone.Transport.start();
+
+        const timePerStep = (60 / bpm) / 2; 
+        const totalTimeSeconds = (maxStep * timePerStep) + 3;
+
+        setTimeout(async () => {
+            Tone.Transport.stop();
+            if (loopEvent) loopEvent.dispose();
+            currentPlayStep = -1;
+            draw();
+
+            const recording = await recorder.stop();
+            const url = URL.createObjectURL(recording);
+            
+            const anchor = document.createElement("a");
+            anchor.download = "My_Masterpiece.webm"; 
+            anchor.href = url;
+            anchor.click();
+
+            overlayMsg.style.display = 'none';
+            alert("성공적으로 오디오 파일이 저장되었습니다!");
+        }, totalTimeSeconds * 1000);
+    }
+
+    Tone.Transport.bpm.value = bpm;
+    resizeCanvas();
+</script>
+</body>
+</html>
